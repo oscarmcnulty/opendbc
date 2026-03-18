@@ -32,6 +32,7 @@
 #define SAFETY_HYUNDAI_CANFD 28U
 #define SAFETY_RIVIAN 33U
 #define SAFETY_VOLKSWAGEN_MEB 34U
+#define SAFETY_VOLVO 36U
 
 // Safety modes available only in debug builds
 #ifdef ALLOW_DEBUG
@@ -420,5 +421,6 @@ extern const safety_hooks volkswagen_pq_hooks;
 extern const safety_hooks psa_hooks;
 extern const safety_hooks byd_hooks;
 extern const safety_hooks mg_hooks;
+extern const safety_hooks volvo_hooks;
 
 #endif  // SAFETY_DECLARATIONS_H
