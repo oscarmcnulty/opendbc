@@ -33,18 +33,8 @@ static uint8_t volkswagen_pq_get_counter(const CANPacket_t *msg) {
 }
 
 static uint32_t volkswagen_pq_compute_checksum(const CANPacket_t *msg) {
-  uint32_t len = GET_LEN(msg);
-  uint8_t checksum = 0U;
   uint32_t checksum_byte = (msg->addr == MSG_MOTOR_5) ? 7U : 0U;
-
-  // Simple XOR over the payload, except for the byte where the checksum lives.
-  for (uint32_t i = 0U; i < len; i++) {
-    if (i != checksum_byte) {
-      checksum ^= (uint8_t)msg->data[i];
-    }
-  }
-
-  return checksum;
+  return volkswagen_xor_checksum(msg, checksum_byte, 0U);
 }
 
 static safety_config volkswagen_pq_init(uint16_t param) {

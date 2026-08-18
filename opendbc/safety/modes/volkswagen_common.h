@@ -127,4 +127,19 @@ static int volkswagen_mlb_mqb_steering_control_torque(const CANPacket_t *msg) {
   return sign_magnitude(GET_BYTES_LE(msg, 2, 2) & 0x1FFU, GET_BIT(msg, 31U));
 }
 
+// XOR over the payload, skipping the byte the checksum itself lives in.
+// Mirrors xor_checksum() in opendbc/car/volkswagen/
+static uint8_t volkswagen_xor_checksum(const CANPacket_t *msg, uint32_t checksum_byte, uint8_t initial_value) {
+  uint32_t len = GET_LEN(msg);
+  uint8_t checksum = initial_value;
+
+  for (uint32_t i = 0U; i < len; i++) {
+    if (i != checksum_byte) {
+      checksum ^= (uint8_t)msg->data[i];
+    }
+  }
+
+  return checksum;
+}
+
 #endif  // SAFETY_MODES_VOLKSWAGEN_COMMON_H
