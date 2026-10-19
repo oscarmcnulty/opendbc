@@ -24,6 +24,7 @@ static const uint16_t FLAG_VOLKSWAGEN_LONG_CONTROL = 1;
 #define MSG_MOTOR_03    0x105U   // RX from ECU, for driver throttle input and brake switch status
 #define MSG_TSK_04      0x10EU   // RX from ECU, for ACC status from drivetrain coordinator
 #define MSG_TP20_ACC_SETUP  0x200U  // TX by OP (experimental, bus 2 only), ACC-radar TP2.0 channel setup
+#define MSG_TP20_ACC_CHAN   0x4ABU  // TX by OP (experimental, bus 2 only), ACC-radar TP2.0 channel (tester->ECU)
 
 static void volkswagen_common_init(void) {
   safety_setup.volkswagen_longitudinal = false;
