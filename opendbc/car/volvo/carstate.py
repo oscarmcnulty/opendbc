@@ -1,3 +1,5 @@
+from collections import deque
+
 from opendbc.car import structs, Bus
 from opendbc.can.parser import CANParser
 from opendbc.car.common.conversions import Conversions as CV
@@ -17,6 +19,32 @@ GAS_IDLE_CMA = 20
 GAS_IDLE_SPA = 0
 
 
+class SteerTorqueInertiaComp:
+  """Removes the torque the sensor reads from the wheel's own inertia when the PSCM accelerates it.
+
+  With hands off, the PSCM snapping the wheel (up to ~135 deg/s, stopped within ~40 ms) reads 5-8
+  counts on STEERING_DRIVER_INPUT, which aborted lateral maneuvers as "steering pressed" while the
+  car's own hands-on flag read hands off. Fitted on hands-off maneuver data: torque ~= INERTIA_K *
+  wheel acceleration. The acceleration estimate needs future rate samples, so the torque is
+  delayed by DELAY frames to line up with it (routes 00000078, 00000079, 0000007a).
+  """
+  def __init__(self, k: float, delay: int, dt: float = 0.01):
+    self.k, self.delay, self.dt = k, delay, dt
+    self.rates: deque[float] = deque(maxlen=5)
+    self.torques: deque[float] = deque(maxlen=delay + 1)
+
+  def update(self, steering_torque: float, steering_rate: float) -> float:
+    if not self.rates:  # seed with the first sample so a wheel already turning isn't read as accelerating
+      self.rates.extend([steering_rate] * 5)
+      self.torques.extend([steering_torque] * (self.delay + 1))
+    self.rates.append(steering_rate)
+    self.torques.append(steering_torque)
+    r = list(self.rates)
+    smooth_now, smooth_prev = sum(r[2:5]) / 3, sum(r[0:3]) / 3
+    accel = (smooth_now - smooth_prev) / (2 * self.dt)
+    return self.torques[0] - self.k * accel
+
+
 class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
@@ -28,6 +56,7 @@ class CarState(CarStateBase):
     self.CC_frame = 0 # CarController frame
     self.dispatch_lca_2_msg = False
     self.msg_pscm = {}
+    self.steer_inertia_comp = SteerTorqueInertiaComp(CarControllerParams.STEER_INERTIA_K, CarControllerParams.STEER_INERTIA_DELAY)
     self.msg_lca = {}
     self.msg_lca_2 = {}
     self.msg_lca_3 = {}
@@ -83,8 +112,10 @@ class CarState(CarStateBase):
 
     # Driver steering torque feedback (used for driver override detection)
     ret.steeringTorque = -cp_party.vl['DRIVER_INPUT']['STEERING_DRIVER_INPUT']  # Car right turn is negative, openpilot right turn is positive
-    # Debounced like Tesla's: single-frame blips above the threshold were ~2/3 of press events while engaged
-    ret.steeringPressed = self.update_steering_pressed(abs(cp_party.vl['DRIVER_INPUT']['STEERING_DRIVER_INPUT']) > CarControllerParams.STEER_THRESHOLD, 5)
+    # Wheel-inertia torque removed first (see SteerTorqueInertiaComp), then debounced like Tesla's:
+    # single-frame blips above the threshold were ~2/3 of press events while engaged
+    driver_torque = self.steer_inertia_comp.update(ret.steeringTorque, ret.steeringRateDeg)
+    ret.steeringPressed = self.update_steering_pressed(abs(driver_torque) > CarControllerParams.STEER_THRESHOLD, 5)
 
     # EPS status - placeholder until actual signal is found
     self.eps_active = True  # Assume EPS is active for now

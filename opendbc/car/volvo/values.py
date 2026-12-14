@@ -25,11 +25,13 @@ class CarControllerParams:
   # is steering. The car's own hands-on flag (PSCM.HANDS_ON_STEERING_WHEEL_A == 195) is
   # set ~81% of the time at |raw| 2-3 and ~95% from 4, while |raw| stays <= 2 for 99% of
   # hands-off engaged driving (route 00000073--218df1c998).
-  # steeringPressed threshold (debounced over 5 frames in carstate). The torque sensor reads up to
-  # 5-6 counts hands-off when the PSCM itself snaps the wheel (wheel inertia, ~2.3e-3 count per
-  # deg/s^2): at 2, maneuver steps were aborted 17 times with the car's own flag reading hands
-  # off. Above 5 there were none (route 00000078).
-  STEER_THRESHOLD = 5
+  # steeringPressed: driver torque with wheel-inertia torque removed (carstate.SteerTorqueInertiaComp),
+  # above STEER_THRESHOLD, debounced over 5 frames. Raw torque reads 5-8 counts hands-off when the
+  # PSCM snaps the wheel, which aborted lateral maneuvers; compensated, hands-off torque while
+  # engaged stays within 5.1 and above 4 for at most 2 frames (routes 00000078, 00000079, 0000007a).
+  STEER_THRESHOLD = 4
+  STEER_INERTIA_K = 2.27e-3   # counts per deg/s^2 of wheel acceleration, fitted on hands-off maneuvers
+  STEER_INERTIA_DELAY = 3     # frames the torque is delayed to line up with the acceleration estimate
 
   # Max absolute error between commanded and actual steering angle during a driver override,
   # as a function of speed. Bounds EPS fight torque: driver torque needed scales
