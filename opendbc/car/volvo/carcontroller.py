@@ -21,6 +21,21 @@ def get_safety_CP(CP):
   return CarInterface.get_non_essential_params(CAR.POLESTAR_2 if spa else CAR.VOLVO_XC40_RECHARGE)
 
 
+def override_torque(steering_torque: float, steering_rate: float) -> float:
+  """Driver torque with the part explained by passive resistance removed.
+
+  Hands resting on a wheel the PSCM is turning resist its motion, so DRIVER_INPUT reads torque
+  opposite to the wheel rate (~0.03-0.05 counts per deg/s on logged drives). Steering by the
+  driver reads torque in the direction the wheel moves, or with the wheel held still, and is
+  left unchanged. The compensation is capped so a firm grab always counts as an override.
+  """
+  P = CarControllerParams
+  if steering_torque * steering_rate >= 0:
+    return steering_torque
+  comp = min(P.LCA_AUTH_DAMPING_K * abs(steering_rate), P.LCA_AUTH_DAMPING_MAX_COMP)
+  return float(np.sign(steering_torque)) * max(abs(steering_torque) - comp, 0.)
+
+
 class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
     super().__init__(dbc_names, CP)
@@ -57,11 +72,11 @@ class CarController(CarControllerBase):
 
     # LCA torque-authority envelope state. Both arms are persistent across frames.
     # See CarControllerParams.LCA_AUTH_* and route_analysis/lca_override_mechanism.md.
-    # When lat_active goes True they ramp up from 0 to ±MAX at REBUILD_RATE; on
-    # driver override they collapse at COLLAPSE_RATE (symmetric until SPLIT, then
-    # asymmetric: yielding arm → 0, counter arm holds at ±PLATEAU).
-    self.lca_auth_pos = 0.0
-    self.lca_auth_neg = 0.0
+    # When lat_active goes True they start at ±MAX; on driver override they collapse at
+    # COLLAPSE_RATE (symmetric until SPLIT, then asymmetric: yielding arm → 0, counter arm
+    # holds at ±PLATEAU), and rebuild to ±MAX at REBUILD_RATE after it.
+    self.lca_auth_pos = float(CarControllerParams.LCA_AUTH_MAX)
+    self.lca_auth_neg = -float(CarControllerParams.LCA_AUTH_MAX)
     # "Light contact" rising-edge detector for haptic-ack on resting hands.
     # Per-frame |drv| derivative; LIGHT_HOLD_FRAMES counter ticks down while
     # the brief-yield window is active and does not re-arm during that window.
@@ -74,6 +89,7 @@ class CarController(CarControllerBase):
     # Prevents threshold flapping when driver torque hovers near the boundary,
     # which caused ~10 Hz EPS-torque ripple felt during lane-change overrides.
     self.lca_auth_override_active = False
+    self.lca_auth_override_frames = 0  # consecutive frames above OVERRIDE_ENTER, for the entry debounce
     # LP-filtered |drv| for yield-arm magnitude calculation. Suppresses 1-2
     # unit driver-torque jitter that would otherwise propagate (~10x amplified
     # via YIELD_SLOPE) into envelope ripple felt at the wheel.
@@ -100,14 +116,37 @@ class CarController(CarControllerBase):
     # NOTE: LCA message is sent every frame (even when inactive) to replace stock LCA
     # Stock LCA is permanently blocked by panda safety, so we must always send
     if self.frame % CarControllerParams.STEER_STEP == 0:  # 100 Hz
+      P = CarControllerParams
+
+      # Driver override detection. Override trigger uses an explicit threshold on driver torque
+      # rather than CS.steeringPressed, which is a very-sensitive DM-fallback floor (raw>2) —
+      # fires from resting hands alone and is not an override-intent signal. Torque explained by
+      # hands passively resisting the wheel's motion is removed first (override_torque).
+      drv_signed = override_torque(CS.out.steeringTorque, CS.out.steeringRateDeg)
+      drv_mag = abs(drv_signed)
+      # Hysteretic override latch — enter above ENTER for ENTER_FRAMES (or at once above
+      # ENTER_IMMEDIATE, a firm grab), hold until drv drops below EXIT. Eliminates ~10 Hz
+      # envelope flapping when |drv| hovers near a single threshold during co-steering.
+      self.lca_auth_override_frames = self.lca_auth_override_frames + 1 if drv_mag > P.LCA_AUTH_OVERRIDE_ENTER else 0
+      if not lat_active:
+        self.lca_auth_override_active = False
+      elif not self.lca_auth_override_active and (self.lca_auth_override_frames >= P.LCA_AUTH_OVERRIDE_ENTER_FRAMES or
+                                                  drv_mag > P.LCA_AUTH_OVERRIDE_ENTER_IMMEDIATE):
+        self.lca_auth_override_active = True
+      elif self.lca_auth_override_active and drv_mag < P.LCA_AUTH_OVERRIDE_EXIT:
+        self.lca_auth_override_active = False
+      real_override = self.lca_auth_override_active
+
       # Get desired steering angle from controlsd (LatControlAngle)
       apply_angle = actuators.steeringAngleDeg  # degrees
 
-      # Backstop: cap |commanded - actual| to bound EPS fight torque during driver
-      # override. The cap is speed-dependent so low-speed turns can wind the wheel
-      # as fast as the lateral jerk limit allows.
-      max_err = float(np.interp(CS.out.vEgoRaw, CarControllerParams.MAX_ERR_DEG_BP, CarControllerParams.MAX_ERR_DEG_V))
-      apply_angle = float(np.clip(apply_angle, CS.out.steeringAngleDeg - max_err, CS.out.steeringAngleDeg + max_err))
+      # During a driver override, cap |commanded - actual| to bound the EPS fight torque: the
+      # driver torque needed scales ~linearly with the gap. Not applied otherwise, as in other
+      # angle ports: anchoring the command to the measured angle made it chase the wheel
+      # instead of leading it, so the wheel wound up and unwound slowly after sharp turns.
+      if real_override:
+        max_err = float(np.interp(CS.out.vEgoRaw, P.MAX_ERR_DEG_BP, P.MAX_ERR_DEG_V))
+        apply_angle = float(np.clip(apply_angle, CS.out.steeringAngleDeg - max_err, CS.out.steeringAngleDeg + max_err))
 
       # Override apply_angle from live testing config if provided
       if self.liveTestingConfig:
@@ -125,12 +164,7 @@ class CarController(CarControllerBase):
       # easy-override and bounce-free release). Stock holds both arms at ±614
       # in steady state; on override the arms collapse to a shifted plateau
       # (counter arm deeper than yielding arm); rebuilds at +230 c/s.
-      P = CarControllerParams
       DT = 0.01  # 100 Hz
-      # Override trigger uses an explicit |steeringTorque| threshold rather than
-      # CS.steeringPressed, which is a very-sensitive DM-fallback floor (raw>2)
-      # — fires from resting hands alone and is not an override-intent signal.
-      drv_mag = abs(CS.out.steeringTorque)
       drv_rate = drv_mag - self.lca_auth_drv_prev
       self.lca_auth_drv_prev = drv_mag
       # LP filter on |drv| used for yield-arm magnitude — absorbs 1-2 unit
@@ -138,14 +172,6 @@ class CarController(CarControllerBase):
       # envelope ripple via the YIELD_SLOPE multiplier.
       self.lca_auth_drv_mag_filt = ((1.0 - P.LCA_AUTH_YIELD_LP_ALPHA) * self.lca_auth_drv_mag_filt
                                     + P.LCA_AUTH_YIELD_LP_ALPHA * drv_mag)
-      # Hysteretic override latch — enter at ENTER, hold until drv drops below
-      # EXIT. Eliminates ~10 Hz envelope flapping when |drv| hovers near a
-      # single threshold during sustained co-steering.
-      if not self.lca_auth_override_active and drv_mag > P.LCA_AUTH_OVERRIDE_ENTER:
-        self.lca_auth_override_active = True
-      elif self.lca_auth_override_active and drv_mag < P.LCA_AUTH_OVERRIDE_EXIT:
-        self.lca_auth_override_active = False
-      real_override = self.lca_auth_override_active
       # Track frames since real_override was last active. Used to gate light
       # contact re-firing — light_collapse must NOT trigger while the driver
       # is actively co-steering (real_override repeatedly entering/exiting).
@@ -172,8 +198,12 @@ class CarController(CarControllerBase):
       collapse_rate = P.LCA_AUTH_COLLAPSE_RATE * max(1.0, drv_mag / float(P.LCA_AUTH_OVERRIDE_ENTER))
       step = collapse_rate * DT
       if not lat_active:
-        self.lca_auth_pos = 0.0
-        self.lca_auth_neg = 0.0
+        # Start at full authority when steering engages, as other angle ports do (Tesla, Nissan,
+        # Toyota LTA). Ramping up from 0 left the PSCM weak for ~2.7 s after engaging, so a turn
+        # in progress unwound slowly. The command starts at the measured angle and is rate
+        # limited, so there is no jolt. LCA sends 0 authority while inactive (create_lca_message).
+        self.lca_auth_pos = float(P.LCA_AUTH_MAX)
+        self.lca_auth_neg = -float(P.LCA_AUTH_MAX)
         self.lca_auth_drv_prev = 0.0
         self.lca_auth_light_frames = 0
         self.lca_auth_override_active = False
@@ -194,7 +224,7 @@ class CarController(CarControllerBase):
           excess = max(0.0, self.lca_auth_drv_mag_filt - float(P.LCA_AUTH_OVERRIDE_ENTER))
           yield_signed = float(P.LCA_AUTH_YIELD_BASE) - P.LCA_AUTH_YIELD_SLOPE * excess
           yield_signed = max(float(P.LCA_AUTH_YIELD_MIN), min(yield_signed, float(P.LCA_AUTH_YIELD_BASE)))
-          if CS.out.steeringTorque > 0:  # driver pushing right
+          if drv_signed > 0:  # driver pushing right
             target_pos = yield_signed                              # yield arm (+ side)
             target_neg = -float(P.LCA_AUTH_PLATEAU_COUNTER)        # counter arm
           else:  # driver pushing left (or zero — default to symmetric collapse direction)

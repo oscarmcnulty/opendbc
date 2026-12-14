@@ -27,13 +27,13 @@ class CarControllerParams:
   # hands-off engaged driving (route 00000073--218df1c998).
   STEER_THRESHOLD = 2
 
-  # Max absolute error between commanded and actual steering angle, as a function of
-  # speed. Bounds EPS fight torque during driver override: driver torque needed scales
-  # ~linearly with |cmd - actual|. A fixed 3 deg kept openpilot from winding the wheel
+  # Max absolute error between commanded and actual steering angle during a driver override,
+  # as a function of speed. Bounds EPS fight torque: driver torque needed scales
+  # ~linearly with |cmd - actual|. Not applied outside an override. A fixed 3 deg kept openpilot from winding the wheel
   # fast enough through low-speed junctions (it held the wheel to ~20 deg/s at 20 km/h
   # while the jerk limit allows ~430 deg/s), so the cap is wide at low speed and
-  # tightens to stock Pilot Assist's observed ~3 deg gap at speed. It is a backstop:
-  # the lateral jerk/accel limits above are applied after it.
+  # tightens to stock Pilot Assist's observed ~3 deg gap at speed. The lateral jerk/accel
+  # limits above are applied after it.
   # See docs/plans/2026-04-21-override-softening-investigation.md.
   MAX_ERR_DEG_BP = [0., 15 / 3.6, 30 / 3.6, 90 / 3.6]  # m/s
   MAX_ERR_DEG_V = [20., 15., 8., 3.]                     # deg
@@ -60,6 +60,16 @@ class CarControllerParams:
   # changes when driver applied 6-8 raw to "ride along" with op).
   LCA_AUTH_OVERRIDE_ENTER = 5
   LCA_AUTH_OVERRIDE_EXIT = 3
+  # Entry debounce, like Tesla's update_steering_pressed: above ENTER for ENTER_FRAMES (50 ms),
+  # or at once above ENTER_IMMEDIATE.
+  LCA_AUTH_OVERRIDE_ENTER_FRAMES = 5
+  LCA_AUTH_OVERRIDE_ENTER_IMMEDIATE = 9
+  # Passive resistance: hands resting on the wheel read torque opposite to its motion, fitted
+  # at ~0.03 counts per deg/s by least squares on routes 00000074/00000075 (median 8 counts at
+  # 120-300 deg/s). Removed from the override torque up to MAX_COMP, so >= ENTER + MAX_COMP
+  # (9 counts) always counts as an override. See override_torque() in carcontroller.py.
+  LCA_AUTH_DAMPING_K = 0.05        # counts per deg/s
+  LCA_AUTH_DAMPING_MAX_COMP = 4.0  # counts
   # "Light contact" / haptic-acknowledgment region. When |drv| crosses into
   # [LIGHT_THRESH, OVERRIDE_THRESH] from below, briefly collapse the envelope
   # for LIGHT_HOLD_FRAMES (a haptic confirmation of hand-on-wheel detection),
@@ -91,7 +101,7 @@ class CarControllerParams:
   LCA_AUTH_YIELD_MIN = -30        # cap how far past zero the yield arm can go (full hand-over)
   LCA_AUTH_YIELD_LP_ALPHA = 0.04  # LP-filter coefficient on |drv| for yield calc (~250 ms tau)
   LCA_AUTH_SPLIT = 200            # symmetric → asymmetric handover
-  LCA_AUTH_REBUILD_RATE = 230     # counts/s (≈ 2.7 s rebuild from 0 to 614)
+  LCA_AUTH_REBUILD_RATE = 230     # counts/s (≈ 2.7 s rebuild from 0 to 614) after an override; engage starts at full
   LCA_AUTH_COLLAPSE_RATE = 2500   # counts/s base (scales with |drv|/THRESH for sharper pothole jolts)
 
 
