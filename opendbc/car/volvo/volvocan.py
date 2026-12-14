@@ -1,5 +1,6 @@
 import random
 from opendbc.car.volvo.helpers import checksum_lca_2_message, checksum_2_0x69_message, checksum_1_pscm_related_message, checksum_2_pscm_related_message, checksum_lca_4_message, checksum_lca_5_message
+from opendbc.car.volvo.values import CarControllerParams
 from opendbc.car.carlog import carlog
 
 def create_lca_message(packer, lat_active: bool, apply_angle: float, msg_lca: dict,
@@ -38,7 +39,7 @@ def create_lca_message(packer, lat_active: bool, apply_angle: float, msg_lca: di
     'LCA_STEER_LOOSELY': int(authority_pos) if lat_active else 0,
     'NEW_SIGNAL_7': 7,
     'LCA_STEER_LOOSELY_INV': int(authority_neg) if lat_active else 0,
-    'LCA_RATE_OF_CHANGE': 80 if lat_active else 251, # Steering rate - Stock LCA increased from 35 to 39 steppedly when steering request was overriden by openpilot that couldn't steer enough
+    'LCA_RATE_OF_CHANGE': CarControllerParams.LCA_RATE_ACTIVE,  # how fast the PSCM aims to reach the commanded angle
     'LCA_STEER': msg_lca['LCA_STEER'],
     'NEW_SIGNAL_6': 15,
   }

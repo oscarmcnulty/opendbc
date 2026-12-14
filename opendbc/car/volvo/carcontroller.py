@@ -57,11 +57,11 @@ class CarController(CarControllerBase):
 
     # LCA torque-authority envelope state. Both arms are persistent across frames.
     # See CarControllerParams.LCA_AUTH_* and route_analysis/lca_override_mechanism.md.
-    # When lat_active goes True they start at ±MAX; on driver override they collapse at
-    # COLLAPSE_RATE (symmetric until SPLIT, then asymmetric: yielding arm → 0, counter arm
-    # holds at ±PLATEAU), and rebuild to ±MAX at REBUILD_RATE after it.
-    self.lca_auth_pos = float(CarControllerParams.LCA_AUTH_MAX)
-    self.lca_auth_neg = -float(CarControllerParams.LCA_AUTH_MAX)
+    # When lat_active goes True they ramp up from 0 to ±MAX at REBUILD_RATE; on
+    # driver override they collapse at COLLAPSE_RATE (symmetric until SPLIT, then
+    # asymmetric: yielding arm → 0, counter arm holds at ±PLATEAU).
+    self.lca_auth_pos = 0.0
+    self.lca_auth_neg = 0.0
     # "Light contact" rising-edge detector for haptic-ack on resting hands.
     # Per-frame |drv| derivative; LIGHT_HOLD_FRAMES counter ticks down while
     # the brief-yield window is active and does not re-arm during that window.
@@ -184,12 +184,8 @@ class CarController(CarControllerBase):
       collapse_rate = P.LCA_AUTH_COLLAPSE_RATE * max(1.0, drv_mag / float(P.LCA_AUTH_OVERRIDE_ENTER))
       step = collapse_rate * DT
       if not lat_active:
-        # Start at full authority when steering engages, as other angle ports do (Tesla, Nissan,
-        # Toyota LTA). Ramping up from 0 left the PSCM weak for ~2.7 s after engaging, so a turn
-        # in progress unwound slowly. The command starts at the measured angle and is rate
-        # limited, so there is no jolt. LCA sends 0 authority while inactive (create_lca_message).
-        self.lca_auth_pos = float(P.LCA_AUTH_MAX)
-        self.lca_auth_neg = -float(P.LCA_AUTH_MAX)
+        self.lca_auth_pos = 0.0
+        self.lca_auth_neg = 0.0
         self.lca_auth_drv_prev = 0.0
         self.lca_auth_light_frames = 0
         self.lca_auth_override_active = False

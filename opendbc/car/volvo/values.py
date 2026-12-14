@@ -48,6 +48,12 @@ class CarControllerParams:
   #    the counter arm holds at ±PLATEAU_COUNTER (yield is shallower than counter)
   #  - rebuilds at REBUILD_RATE after release (~3 s back to saturation)
   # See route_analysis/lca_override_mechanism.md for the data behind these.
+  # LCA_RATE_OF_CHANGE while steering: how fast the PSCM aims to reach the commanded angle (higher
+  # is faster). Self-driven wheel rate measured hands-off: ~50 deg/s p90 (max ~60) at 80, ~80 deg/s
+  # p90 (max ~85) at 200 (route 00000077). Stock PA sends 34, and 69-132 during an override; 251
+  # is sent while inactive. The panda still bounds the commanded trajectory.
+  LCA_RATE_ACTIVE = 200
+
   LCA_AUTH_MAX = 614              # signal saturation
   LCA_AUTH_PLATEAU_COUNTER = 130  # counter-arm magnitude during sustained override
   # Override trigger thresholds on |CS.out.steeringTorque| (op-convention raw
@@ -95,7 +101,7 @@ class CarControllerParams:
   LCA_AUTH_YIELD_MIN = -30        # cap how far past zero the yield arm can go (full hand-over)
   LCA_AUTH_YIELD_LP_ALPHA = 0.04  # LP-filter coefficient on |drv| for yield calc (~250 ms tau)
   LCA_AUTH_SPLIT = 200            # symmetric → asymmetric handover
-  LCA_AUTH_REBUILD_RATE = 230     # counts/s (≈ 2.7 s rebuild from 0 to 614) after an override; engage starts at full
+  LCA_AUTH_REBUILD_RATE = 230     # counts/s (≈ 2.7 s rebuild from 0 to 614)
   LCA_AUTH_COLLAPSE_RATE = 2500   # counts/s base (scales with |drv|/THRESH for sharper pothole jolts)
 
 

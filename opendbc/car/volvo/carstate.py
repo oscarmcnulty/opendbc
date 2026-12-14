@@ -83,7 +83,8 @@ class CarState(CarStateBase):
 
     # Driver steering torque feedback (used for driver override detection)
     ret.steeringTorque = -cp_party.vl['DRIVER_INPUT']['STEERING_DRIVER_INPUT']  # Car right turn is negative, openpilot right turn is positive
-    ret.steeringPressed = abs(cp_party.vl['DRIVER_INPUT']['STEERING_DRIVER_INPUT']) > CarControllerParams.STEER_THRESHOLD
+    # Debounced like Tesla's: single-frame blips above the threshold were ~2/3 of press events while engaged
+    ret.steeringPressed = self.update_steering_pressed(abs(cp_party.vl['DRIVER_INPUT']['STEERING_DRIVER_INPUT']) > CarControllerParams.STEER_THRESHOLD, 5)
 
     # EPS status - placeholder until actual signal is found
     self.eps_active = True  # Assume EPS is active for now
