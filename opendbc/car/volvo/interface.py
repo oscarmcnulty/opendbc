@@ -30,7 +30,9 @@ class CarInterface(CarInterfaceBase):
     # self-driven rate cap (~30-85 deg/s depending on LCA_RATE_OF_CHANGE) adds lag; 0.45 (0.65 s
     # with lagd's +0.2) has openpilot ask for turns earlier as a compromise.
     ret.steerActuatorDelay = 0.45
-    ret.steerLimitTimer = 0.1
+    # Seconds the angle error must exceed 2.5 deg before openpilot flags saturation (openpilot default 1.0).
+    # At 0.1 the ~180 ms PSCM lag alone tripped "Turn Exceeds Steering Limit" at sine peaks (route 0000007b).
+    ret.steerLimitTimer = 1.0
     ret.steerAtStandstill = True
 
     # Use angle-based steering control for Volvo CMA platform
