@@ -36,7 +36,7 @@
 
 // SPEED (0x60) is raw counts in the DBC. Measured against GPS ground speed on two
 // harnesses: implied LSB 0.0039736 and 0.0039792 m/s.
-#define VOLVO_SPEED_TO_MS 0.003977
+#define VOLVO_SPEED_TO_MS 0.003977f
 
 
 // Angle steering. The PSCM steers to LCA_5.LCA_5_STEER (0x67, 50 Hz) while LCA (0x58) enables it
@@ -82,8 +82,8 @@ static void volvo_rx_hook(const CANPacket_t *msg) {
     // DBC: SG_ SPEED : 6|15@0+ (1,0) - raw counts, scaled here
     if (msg->addr == VOLVO_SPEED) {
       uint16_t speed_raw = ((msg->data[0] & 0x7FU) << 8) | msg->data[1];
-      float speed = speed_raw * VOLVO_SPEED_TO_MS;
-      safety.vehicle_moving = speed > 0.1;
+      float speed = (float)speed_raw * VOLVO_SPEED_TO_MS;
+      safety.vehicle_moving = speed > 0.1f;
       UPDATE_VEHICLE_SPEED(speed);
     }
   }
@@ -94,7 +94,7 @@ static void volvo_rx_hook(const CANPacket_t *msg) {
       if (!safety_setup.volvo_spa) {
         // CMA: SG_ ACCELERATOR_PEDAL_POS : 31|8@0+ (1,0) [0|255]
         uint8_t gas_pedal_position = msg->data[3];
-        safety.gas_pressed = gas_pedal_position > 21; // 20 baseline + 1 tolerance
+        safety.gas_pressed = gas_pedal_position > 21U; // 20 baseline + 1 tolerance
       } else {
         // SPA: SG_ ACCELERATOR_PEDAL_POS : 6|15@0+ (0.00390625,0) [0|32767] "%"
         uint16_t gas_raw = ((msg->data[0] & 0x7FU) << 8) | msg->data[1];
@@ -309,10 +309,11 @@ static safety_config volvo_init(uint16_t param) {
     {.msg = {{VOLVO_SPEED, VOLVO_MAIN_BUS, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
   };
 
+  safety_config ret = BUILD_SAFETY_CFG(volvo_rx_checks_cma, VOLVO_TX_MSGS);
   if (safety_setup.volvo_spa) {
-    return BUILD_SAFETY_CFG(volvo_rx_checks_spa, VOLVO_TX_MSGS);
+    ret = BUILD_SAFETY_CFG(volvo_rx_checks_spa, VOLVO_TX_MSGS);
   }
-  return BUILD_SAFETY_CFG(volvo_rx_checks_cma, VOLVO_TX_MSGS);
+  return ret;
 }
 
 static const safety_hooks volvo_hooks = {
