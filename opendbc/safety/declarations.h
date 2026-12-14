@@ -338,6 +338,8 @@ typedef struct {
   bool tesla_autopark;
   bool tesla_autopark_prev;
 
+  bool volvo_lca_active;  // last allowed LCA (0x58) asked the PSCM to steer: enable bit or non-zero authority
+
   bool volkswagen_set_button_prev;
   bool volkswagen_resume_button_prev;
   bool volkswagen_brake_pedal_switch;

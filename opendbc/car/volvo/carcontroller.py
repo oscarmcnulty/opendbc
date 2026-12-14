@@ -3,10 +3,22 @@ import numpy as np
 from opendbc.can.packer import CANPacker
 from opendbc.car import Bus
 from opendbc.car.interfaces import CarControllerBase
+from opendbc.car.lateral import apply_steer_angle_limits_vm
+from opendbc.car.vehicle_model import VehicleModel
 from opendbc.car.volvo.helpers import LCA3CounterSync
 from opendbc.car.volvo.live_testing import LiveTestingManager
 from opendbc.car.volvo.volvocan import create_lca_message, create_pscm_message, create_lca_3_message, create_lca_2_message, create_lca_4_message, create_lca_5_message, create_lca_6_message, create_lca_7_message, create_speed_message, create_speed_2_message, create_speed_3_message, create_0x1a_message, create_gear_position_message, create_egsm_message, create_pscm_related_message
-from opendbc.car.volvo.values import CarControllerParams
+from opendbc.car.volvo.values import CAR, CarControllerParams, VolvoSPAPlatformConfig
+
+
+def get_safety_CP(CP):
+  # Panda safety checks lateral accel/jerk with one vehicle model per safety flag (volvo.h
+  # VOLVO_STEERING_PARAMS_CMA/_SPA). Limit with the same model here so the car never sends
+  # what safety would reject. SPA uses POLESTAR_2, the smaller wheelbase*steerRatio of
+  # the SPA cars, so the S60 is limited ~7% more conservatively than its own model.
+  from opendbc.car.volvo.interface import CarInterface
+  spa = isinstance(CAR(CP.carFingerprint).config, VolvoSPAPlatformConfig)
+  return CarInterface.get_non_essential_params(CAR.POLESTAR_2 if spa else CAR.VOLVO_XC40_RECHARGE)
 
 
 class CarController(CarControllerBase):
@@ -14,6 +26,9 @@ class CarController(CarControllerBase):
     super().__init__(dbc_names, CP)
     self.packer = CANPacker(dbc_names[Bus.party])
     self.apply_angle_last = 0.0  # Track last applied steering angle
+
+    # Vehicle model used for lateral accel/jerk limiting, matching panda safety
+    self.VM = VehicleModel(get_safety_CP(CP))
 
     # Live testing configuration manager
     self.live_testing = LiveTestingManager()
@@ -88,16 +103,11 @@ class CarController(CarControllerBase):
       # Get desired steering angle from controlsd (LatControlAngle)
       apply_angle = actuators.steeringAngleDeg  # degrees
 
-      # Cap |commanded - actual| to bound EPS fight torque during driver override.
-      # In normal driving the gap stays well under MAX_ERR_DEG so this is a no-op.
-      apply_angle = float(np.clip(
-        apply_angle,
-        CS.out.steeringAngleDeg - CarControllerParams.MAX_ERR_DEG,
-        CS.out.steeringAngleDeg + CarControllerParams.MAX_ERR_DEG,
-      ))
-
-      if not CC.latActive:
-        apply_angle = CS.out.steeringAngleDeg  # Use current angle when inactive
+      # Backstop: cap |commanded - actual| to bound EPS fight torque during driver
+      # override. The cap is speed-dependent so low-speed turns can wind the wheel
+      # as fast as the lateral jerk limit allows.
+      max_err = float(np.interp(CS.out.vEgoRaw, CarControllerParams.MAX_ERR_DEG_BP, CarControllerParams.MAX_ERR_DEG_V))
+      apply_angle = float(np.clip(apply_angle, CS.out.steeringAngleDeg - max_err, CS.out.steeringAngleDeg + max_err))
 
       # Override apply_angle from live testing config if provided
       if self.liveTestingConfig:
@@ -105,8 +115,11 @@ class CarController(CarControllerBase):
         if override_apply_angle is not None:
           apply_angle = override_apply_angle
 
-      # No rate limiting initially - apply desired angle directly
-      # TODO: Add rate limiting after basic functionality is confirmed
+      # ISO lateral jerk and accel limits (mirrored by panda safety). Applied last so
+      # nothing above can produce a command safety would reject. When inactive the
+      # command follows the measured angle.
+      apply_angle = apply_steer_angle_limits_vm(apply_angle, self.apply_angle_last, CS.out.vEgoRaw, CS.out.steeringAngleDeg,
+                                                lat_active, CarControllerParams, self.VM)
 
       # Update LCA torque-authority envelope (replicates stock Pilot Assist's
       # easy-override and bounce-free release). Stock holds both arms at ±614

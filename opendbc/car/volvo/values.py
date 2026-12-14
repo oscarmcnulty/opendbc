@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 
 from opendbc.car.structs import CarParams
 from opendbc.car import Bus, CarSpecs, DbcDict, PlatformConfig, Platforms
-from opendbc.car.lateral import AngleSteeringLimits
+from opendbc.car.lateral import AngleSteeringLimitsVM
 from opendbc.car.docs_definitions import CarDocs, CarHarness, CarParts
 from opendbc.car.fw_query_definitions import FwQueryConfig, Request, StdQueries
 
@@ -12,13 +12,31 @@ Ecu = CarParams.Ecu
 class CarControllerParams:
   STEER_STEP = 1  # 100 Hz LCA command frequency (controlsd runs at 100 Hz)
 
-  # Max absolute error between commanded and actual steering angle. Bounds EPS
-  # fight torque during driver override: driver torque needed scales ~linearly
-  # with |cmd - actual|, so capping the gap caps the driver effort. 6° matches
-  # stock Pilot Assist's observed steady-state override gap.
+  # Angle command limits. The angle is sent in LCA_5 at 50 Hz; it is rate limited every
+  # 100 Hz frame, so two frames per LCA_5 match the panda's 50 Hz per-message limit.
+  # Lateral accel/jerk use opendbc's ISO-based limits through the safety vehicle model
+  # (get_safety_CP), which the panda mirrors in volvo.h (steer_angle_cmd_checks_vm).
+  ANGLE_LIMITS: AngleSteeringLimitsVM = AngleSteeringLimitsVM(
+    540,  # deg, STEER_ANGLE_MAX (1.5 turns to lock); must match VOLVO_MAX_ANGLE_CAN in volvo.h
+    MAX_ANGLE_RATE=2.5,  # deg/10ms frame (250 deg/s): comfort cap where the jerk limit allows more (below ~25 km/h)
+  )
+
+  # Driver torque (DRIVER_INPUT.STEERING_DRIVER_INPUT, raw units) above which the driver
+  # is steering. The car's own hands-on flag (PSCM.HANDS_ON_STEERING_WHEEL_A == 195) is
+  # set ~81% of the time at |raw| 2-3 and ~95% from 4, while |raw| stays <= 2 for 99% of
+  # hands-off engaged driving (route 00000073--218df1c998).
+  STEER_THRESHOLD = 2
+
+  # Max absolute error between commanded and actual steering angle, as a function of
+  # speed. Bounds EPS fight torque during driver override: driver torque needed scales
+  # ~linearly with |cmd - actual|. A fixed 3 deg kept openpilot from winding the wheel
+  # fast enough through low-speed junctions (it held the wheel to ~20 deg/s at 20 km/h
+  # while the jerk limit allows ~430 deg/s), so the cap is wide at low speed and
+  # tightens to stock Pilot Assist's observed ~3 deg gap at speed. It is a backstop:
+  # the lateral jerk/accel limits above are applied after it.
   # See docs/plans/2026-04-21-override-softening-investigation.md.
-  #MAX_ERR_DEG = 6.0
-  MAX_ERR_DEG = 3.0
+  MAX_ERR_DEG_BP = [0., 15 / 3.6, 30 / 3.6, 90 / 3.6]  # m/s
+  MAX_ERR_DEG_V = [20., 15., 8., 3.]                     # deg
 
   # LCA torque-authority envelope, modeled after stock Pilot Assist behavior.
   # LCA_STEER_LOOSELY (positive arm) and LCA_STEER_LOOSELY_INV (negative arm)
@@ -75,13 +93,6 @@ class CarControllerParams:
   LCA_AUTH_SPLIT = 200            # symmetric → asymmetric handover
   LCA_AUTH_REBUILD_RATE = 230     # counts/s (≈ 2.7 s rebuild from 0 to 614)
   LCA_AUTH_COLLAPSE_RATE = 2500   # counts/s base (scales with |drv|/THRESH for sharper pothole jolts)
-
-  # Angle limits for rate limiting
-  ANGLE_LIMITS: AngleSteeringLimits = AngleSteeringLimits(
-    540, # deg - 1.5 turns to lock
-    ([0., 5., 25.], [2.5, 1.5, .2]),  # rate up limits at different speeds
-    ([0., 5., 25.], [5., 2., .3]),    # rate down limits at different speeds
-  )
 
 
 @dataclass

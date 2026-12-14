@@ -4,6 +4,8 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.volvo.values import DBC, CarControllerParams, VolvoSPAPlatformConfig, CAR
 from opendbc.car.interfaces import CarStateBase
 
+STEER_RATE_DEG_PER_COUNT = 0.45
+
 GearShifter = structs.CarState.GearShifter
 TransmissionType = structs.CarParams.TransmissionType
 
@@ -75,10 +77,13 @@ class CarState(CarStateBase):
     # steering wheel
     ret.steeringAngleDeg = cp_party.vl['PSCM']['PSCM_ANGLE_SENSOR'] # openpilot expects a negative value for a right turn
     #ret.steeringAngleDeg = cp_party.vl['SAS']['SAS_ANGLE_SENSOR']
+    # SAS_RATE_OF_CHANGE is raw counts in the DBC. Fitted against d/dt of PSCM_ANGLE_SENSOR on
+    # route 00000073--218df1c998: corr 0.98, ~0.45 deg/s per count, same sign as the angle.
+    ret.steeringRateDeg = cp_party.vl['SAS']['SAS_RATE_OF_CHANGE'] * STEER_RATE_DEG_PER_COUNT
 
     # Driver steering torque feedback (used for driver override detection)
     ret.steeringTorque = -cp_party.vl['DRIVER_INPUT']['STEERING_DRIVER_INPUT']  # Car right turn is negative, openpilot right turn is positive
-    ret.steeringPressed = abs(cp_party.vl['DRIVER_INPUT']['STEERING_DRIVER_INPUT']) > 2
+    ret.steeringPressed = abs(cp_party.vl['DRIVER_INPUT']['STEERING_DRIVER_INPUT']) > CarControllerParams.STEER_THRESHOLD
 
     # EPS status - placeholder until actual signal is found
     self.eps_active = True  # Assume EPS is active for now

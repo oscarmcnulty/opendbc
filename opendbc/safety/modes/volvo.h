@@ -39,6 +39,13 @@
 #define VOLVO_SPEED_TO_MS 0.003977
 
 
+// Angle steering. The PSCM steers to LCA_5.LCA_5_STEER (0x67, 50 Hz) while LCA (0x58) enables it
+// (LCA_ENABLE_INV == 0) with a torque authority envelope (LCA_STEER_LOOSELY / _INV).
+// PSCM_ANGLE_SENSOR and LCA_5_STEER share sign (left positive) and scale.
+#define VOLVO_ANGLE_DEG_TO_CAN    (1.0f / 0.05596f)
+#define VOLVO_MAX_ANGLE_CAN       9650  // 540 deg rounded to CAN, must match CarControllerParams.ANGLE_LIMITS.STEER_ANGLE_MAX
+#define VOLVO_MAX_LCA_AUTHORITY   614   // stock Pilot Assist saturation for LCA_STEER_LOOSELY(_INV)
+
 // CAN bus definitions for Volvo
 // Using same naming as carstate.py for consistency: main, pt, party
 #define VOLVO_MAIN_BUS    0U  // Bus.main - VCU1 car side
@@ -123,30 +130,95 @@ static void volvo_rx_hook(const CANPacket_t *msg) {
       update_sample(&angle_meas, angle_raw);
     }*/
 
-    // Update driver steering input from PSCM
+    // Update driver steering input and steering angle from PSCM
     if (msg->addr == VOLVO_PSCM) {
+      // DBC: SG_ PSCM_ANGLE_SENSOR : 6|15@0- (0.05596,0), matches carstate.py steeringAngleDeg
+      int angle_meas_new = to_signed(((msg->data[0] & 0x7FU) << 8) | msg->data[1], 15);
+      update_sample(&safety.angle_meas, angle_meas_new);
+
       // DBC: SG_ DRIVER_INPUT_DEVIATION : 47|8@0- (1,0)
       // carstate.py uses abs(DRIVER_INPUT_DEVIATION) for steering torque and pressed detection
       // Bit position 47, 8 bits, signed
       int driver_input = msg->data[5];
       update_sample(&safety.torque_driver, driver_input);
-      // The following might not be right, probably needs to be re-made, tests don't catch any inconsistencies with CarState (no checks are made)
-      /*uint8_t byte0_masked = msg->data[0] & 0x7F;   // keep only lower 7 bits
-      uint16_t combined = ((uint16_t)byte0_masked << 8) | msg->data[1];
-      update_sample(&angle_meas, -(int16_t)combined); // openpilot excepts a right turn to be negative*/
     }
   }
 }
 
 static bool volvo_tx_hook(const CANPacket_t *msg) {
+  // Panda's 2.735 m wheelbase, 15.8 ratio vehicle model. Must match get_safety_CP() in carcontroller.py
+  const AngleSteeringParams VOLVO_STEERING_PARAMS_SPA = {
+    .slip_factor = -0.0006132659382944142f,  // calc_slip_factor(VM) for POLESTAR_2
+    .steer_ratio = 15.8f,
+    .wheelbase = 2.735f,
+  };
+  const AngleSteeringParams VOLVO_STEERING_PARAMS_CMA = {
+    .slip_factor = -0.0006207558981796339f,  // calc_slip_factor(VM) for VOLVO_XC40_RECHARGE
+    .steer_ratio = 15.8f,
+    .wheelbase = 2.702f,
+  };
+  const AngleSteeringLimits VOLVO_STEERING_LIMITS = {
+    .max_angle = VOLVO_MAX_ANGLE_CAN,
+    .angle_deg_to_can = VOLVO_ANGLE_DEG_TO_CAN,
+    .frequency = 50U,  // LCA_5
+  };
+
   bool tx = true;
 
-  // Very relaxed safety policy - only basic frame ID checks
+  // LCA: enables PSCM angle control and sets its torque authority envelope
   if (msg->addr == VOLVO_LCA_STEER) {
     // LCA message flows: VCU1 (main bus) -> PSCM (party bus)
     // We're acting as VCU1, so we send LCA message to party bus (bus 2)
     if (msg->bus != VOLVO_PARTY_BUS) {
       tx = false;  // Wrong bus
+    }
+
+    // DBC: SG_ LCA_STEER_LOOSELY : 2|11@0-, SG_ LCA_ENABLE_INV : 3|1@0+, SG_ LCA_STEER_LOOSELY_INV : 18|11@0-
+    int authority_pos = to_signed(((msg->data[0] & 0x07U) << 8) | msg->data[1], 11);
+    int authority_neg = to_signed(((msg->data[2] & 0x07U) << 8) | msg->data[3], 11);
+    bool lca_enable_inv = GET_BIT(msg, 3U);
+    bool lca_active = !lca_enable_inv || (authority_pos != 0) || (authority_neg != 0);
+
+    // Steering may only be requested while controls are allowed
+    if (lca_active && !safety.controls_allowed) {
+      tx = false;
+    }
+
+    // Authority envelope may not exceed stock saturation
+    if (safety_max_limit_check(authority_pos, VOLVO_MAX_LCA_AUTHORITY, -VOLVO_MAX_LCA_AUTHORITY) ||
+        safety_max_limit_check(authority_neg, VOLVO_MAX_LCA_AUTHORITY, -VOLVO_MAX_LCA_AUTHORITY)) {
+      tx = false;
+    }
+
+    // Only an LCA that reaches the PSCM changes its state: after a blocked LCA it keeps the last one
+    // it received, so angle checks stay on until a disabled LCA is sent
+    if (tx) {
+      safety.volvo_lca_active = lca_active;
+    }
+  }
+
+  // LCA_5: angle command, limited to ISO lateral accel and jerk while LCA is active
+  if (msg->addr == VOLVO_LCA_5) {
+    // DBC: SG_ LCA_5_STEER : 54|15@0- (0.05596,0)
+    int desired_angle = to_signed(((msg->data[6] & 0x7FU) << 8) | msg->data[7], 15);
+
+    if (safety.volvo_lca_active) {
+      const AngleSteeringParams params = safety_setup.volvo_spa ? VOLVO_STEERING_PARAMS_SPA : VOLVO_STEERING_PARAMS_CMA;
+      // checks controls allowed, lateral accel and jerk, and message rate
+      if (steer_angle_cmd_checks_vm(desired_angle, true, VOLVO_STEERING_LIMITS, params)) {
+        tx = false;
+      }
+      // PSCM limit, which applies below ~25 km/h where lateral accel allows more
+      if (safety_max_limit_check(desired_angle, VOLVO_STEERING_LIMITS.max_angle, -VOLVO_STEERING_LIMITS.max_angle)) {
+        tx = false;
+        safety.desired_angle_last = safety_clamp_int(safety.angle_meas.values[0], -VOLVO_STEERING_LIMITS.max_angle,
+                                                     VOLVO_STEERING_LIMITS.max_angle);
+      }
+    } else {
+      // Not steering: the PSCM ignores LCA_5_STEER, which openpilot relays from stock (a fixed
+      // 0x3A00 / 830.9 deg in logs). Start the next active command's rate limit from the measured angle.
+      safety.desired_angle_last = safety_clamp_int(safety.angle_meas.values[0], -VOLVO_STEERING_LIMITS.max_angle,
+                                                   VOLVO_STEERING_LIMITS.max_angle);
     }
   }
 
