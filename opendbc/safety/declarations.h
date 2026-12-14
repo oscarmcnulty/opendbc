@@ -390,6 +390,8 @@ typedef struct {
 
   bool volkswagen_longitudinal;
   bool volkswagen_meb_alt_crc;
+
+  bool volvo_spa;
 } SafetySetup;
 
 typedef struct {
@@ -421,6 +423,5 @@ extern const safety_hooks volkswagen_pq_hooks;
 extern const safety_hooks psa_hooks;
 extern const safety_hooks byd_hooks;
 extern const safety_hooks mg_hooks;
-extern const safety_hooks volvo_hooks;
 
 #endif  // SAFETY_DECLARATIONS_H

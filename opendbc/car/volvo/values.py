@@ -111,7 +111,6 @@ class CAR(Platforms):
   VOLVO_XC40_RECHARGE = VolvoCMAPlatformConfig(
     [VolvoCarDocs("Volvo XC40 Recharge 2021-2023")],
     CarSpecs(
-      mass=2170,
       wheelbase=2.702,
       steerRatio=15.8,
       centerToFrontRatio=0.52,
@@ -121,7 +120,6 @@ class CAR(Platforms):
   VOLVO_S60_RECHARGE = VolvoSPAPlatformConfig(
     [VolvoCarDocs("Volvo S60 Recharge 2024")],
     CarSpecs(
-      mass=2020,
       wheelbase=2.872,
       steerRatio=16.2,
       centerToFrontRatio=0.516,
@@ -132,7 +130,6 @@ class CAR(Platforms):
   POLESTAR_2 = VolvoSPAPlatformConfig(
     [VolvoCarDocs("Polestar 2 2020+")],
     CarSpecs(
-      mass=2123,
       wheelbase=2.735,
       steerRatio=15.8,
       centerToFrontRatio=0.52,
@@ -150,7 +147,8 @@ class CAR(Platforms):
 #   ],
 # )
 FW_QUERY_CONFIG = FwQueryConfig(
-  requests=[]
+  requests=[],
+  fw_version_regex=b"",
 )
 
 DBC = CAR.create_dbc_map()

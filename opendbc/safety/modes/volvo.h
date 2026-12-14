@@ -45,9 +45,14 @@
 #define VOLVO_PT_BUS      1U  // Bus.pt - VCU1 ECM side (where ECM is)
 #define VOLVO_PARTY_BUS   2U  // Bus.party - VCU PSCM/BCM2 side (BCM2, SAS, EGSM, PSCM, where LCA is sent to)
 
-// Runtime addresses set by volvo_init based on safetyParam
-static uint16_t volvo_ecm_1_addr;
-static uint16_t volvo_bus1_cruise_control_addr;
+// PT bus addresses depend on the platform (safety_setup.volvo_spa, set by volvo_init from safetyParam)
+static uint32_t volvo_ecm_1_addr(void) {
+  return safety_setup.volvo_spa ? VOLVO_SPA_ECM_1 : VOLVO_CMA_ECM_1;
+}
+
+static uint32_t volvo_bus1_cruise_control_addr(void) {
+  return safety_setup.volvo_spa ? VOLVO_SPA_BUS1_CRUISE_CONTROL : VOLVO_CMA_BUS1_CRUISE_CONTROL;
+}
 
 static void volvo_rx_hook(const CANPacket_t *msg) {
   // Basic vehicle state monitoring - very relaxed implementation
@@ -78,8 +83,8 @@ static void volvo_rx_hook(const CANPacket_t *msg) {
 
   // PT bus (bus 1) messages
   if (msg->bus == VOLVO_PT_BUS) {
-    if (msg->addr == volvo_ecm_1_addr) {
-      if (volvo_ecm_1_addr == VOLVO_CMA_ECM_1) {
+    if (msg->addr == volvo_ecm_1_addr()) {
+      if (!safety_setup.volvo_spa) {
         // CMA: SG_ ACCELERATOR_PEDAL_POS : 31|8@0+ (1,0) [0|255]
         uint8_t gas_pedal_position = msg->data[3];
         safety.gas_pressed = gas_pedal_position > 21; // 20 baseline + 1 tolerance
@@ -90,9 +95,9 @@ static void volvo_rx_hook(const CANPacket_t *msg) {
       }
     }
 
-    if (msg->addr == volvo_bus1_cruise_control_addr) {
+    if (msg->addr == volvo_bus1_cruise_control_addr()) {
       bool cruise_enabled;
-      if (volvo_bus1_cruise_control_addr == VOLVO_CMA_BUS1_CRUISE_CONTROL) {
+      if (!safety_setup.volvo_spa) {
         // CMA: SG_ CRUISE_CONTROL_ENABLED : 56|1@0+ and CRUISE_CONTROL_ENABLED_IDLE_TRAFFIC : 57|1@0+
         cruise_enabled = ((msg->data[7] & 1U) || (msg->data[7] & 2U));
       } else {
@@ -180,11 +185,7 @@ static bool volvo_tx_hook(const CANPacket_t *msg) {
 }
 
 static safety_config volvo_init(uint16_t param) {
-  bool spa = (param & VOLVO_FLAG_SPA);
-
-  // Set PT bus addresses based on platform
-  volvo_ecm_1_addr = spa ? VOLVO_SPA_ECM_1 : VOLVO_CMA_ECM_1;
-  volvo_bus1_cruise_control_addr = spa ? VOLVO_SPA_BUS1_CRUISE_CONTROL : VOLVO_CMA_BUS1_CRUISE_CONTROL;
+  safety_setup.volvo_spa = GET_FLAG(param, VOLVO_FLAG_SPA);
 
   // Define allowed TX messages - very permissive
   static const CanMsg VOLVO_TX_MSGS[] = {
@@ -236,13 +237,13 @@ static safety_config volvo_init(uint16_t param) {
     {.msg = {{VOLVO_SPEED, VOLVO_MAIN_BUS, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
   };
 
-  if (spa) {
+  if (safety_setup.volvo_spa) {
     return BUILD_SAFETY_CFG(volvo_rx_checks_spa, VOLVO_TX_MSGS);
   }
   return BUILD_SAFETY_CFG(volvo_rx_checks_cma, VOLVO_TX_MSGS);
 }
 
-const safety_hooks volvo_hooks = {
+static const safety_hooks volvo_hooks = {
   .init = volvo_init,
   .rx = volvo_rx_hook,
   .tx = volvo_tx_hook,
