@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_MODES_VOLVO_H
+#define SAFETY_MODES_VOLVO_H
 
 #include "opendbc/safety/declarations.h"
 
@@ -59,8 +60,8 @@ static void volvo_rx_hook(const CANPacket_t *msg) {
       // DBC: SG_ BRAKE_PEDAL_PRESSED_B : 46|1@0+ (1,0) - not inverted
       //bool brake_a = !((msg->data[5] >> 7) & 1U); // Raw bit, active low (DBC inverts it)
       bool brake_b = (msg->data[5] >> 6) & 1U; // Raw bit, active high
-      //brake_pressed = brake_a || brake_b;
-      brake_pressed = brake_b;
+      //safety.brake_pressed = brake_a || brake_b;
+      safety.brake_pressed = brake_b;
     }
 
     // Vehicle speed from the main bus, matching carstate.py. The PT bus carries a
@@ -70,7 +71,7 @@ static void volvo_rx_hook(const CANPacket_t *msg) {
     if (msg->addr == VOLVO_SPEED) {
       uint16_t speed_raw = ((msg->data[0] & 0x7FU) << 8) | msg->data[1];
       float speed = speed_raw * VOLVO_SPEED_TO_MS;
-      vehicle_moving = speed > 0.1;
+      safety.vehicle_moving = speed > 0.1;
       UPDATE_VEHICLE_SPEED(speed);
     }
   }
@@ -81,11 +82,11 @@ static void volvo_rx_hook(const CANPacket_t *msg) {
       if (volvo_ecm_1_addr == VOLVO_CMA_ECM_1) {
         // CMA: SG_ ACCELERATOR_PEDAL_POS : 31|8@0+ (1,0) [0|255]
         uint8_t gas_pedal_position = msg->data[3];
-        gas_pressed = gas_pedal_position > 21; // 20 baseline + 1 tolerance
+        safety.gas_pressed = gas_pedal_position > 21; // 20 baseline + 1 tolerance
       } else {
         // SPA: SG_ ACCELERATOR_PEDAL_POS : 6|15@0+ (0.00390625,0) [0|32767] "%"
         uint16_t gas_raw = ((msg->data[0] & 0x7FU) << 8) | msg->data[1];
-        gas_pressed = (gas_raw * 0.00390625) > 1.0; // > 1%
+        safety.gas_pressed = (gas_raw * 0.00390625) > 1.0; // > 1%
       }
     }
 
@@ -123,7 +124,7 @@ static void volvo_rx_hook(const CANPacket_t *msg) {
       // carstate.py uses abs(DRIVER_INPUT_DEVIATION) for steering torque and pressed detection
       // Bit position 47, 8 bits, signed
       int driver_input = msg->data[5];
-      update_sample(&torque_driver, driver_input);
+      update_sample(&safety.torque_driver, driver_input);
       // The following might not be right, probably needs to be re-made, tests don't catch any inconsistencies with CarState (no checks are made)
       /*uint8_t byte0_masked = msg->data[0] & 0x7F;   // keep only lower 7 bits
       uint16_t combined = ((uint16_t)byte0_masked << 8) | msg->data[1];
@@ -204,12 +205,11 @@ static safety_config volvo_init(uint16_t param) {
   };
 
   // Define RX checks - PT bus addresses depend on CMA vs SPA
-  static RxCheck volvo_rx_checks_cma[] = {
+  // Capped at MAX_RX_CHECKS (12): presence-only checks for LCA_6, LCA_7, SPEED_2, EGSM and PSCM_RELATED were dropped
+  static const RxCheck volvo_rx_checks_cma[] = {
     {.msg = {{VOLVO_GEAR_POSITION, VOLVO_MAIN_BUS, 8, 40U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_LCA_2, VOLVO_MAIN_BUS, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_LCA_4, VOLVO_MAIN_BUS, 8, 29U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
-    {.msg = {{VOLVO_LCA_6, VOLVO_MAIN_BUS, 8, 25U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
-    {.msg = {{VOLVO_LCA_7, VOLVO_MAIN_BUS, 8, 29U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_SAS, VOLVO_PARTY_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_PSCM, VOLVO_PARTY_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_DRIVER_INPUT, VOLVO_PARTY_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
@@ -219,17 +219,12 @@ static safety_config volvo_init(uint16_t param) {
     {.msg = {{VOLVO_LCA_3, VOLVO_MAIN_BUS, 8, 67U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_LCA_5, VOLVO_MAIN_BUS, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_SPEED, VOLVO_MAIN_BUS, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
-    {.msg = {{VOLVO_SPEED_2, VOLVO_MAIN_BUS, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
-    {.msg = {{VOLVO_EGSM, VOLVO_PARTY_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
-    {.msg = {{VOLVO_PSCM_RELATED, VOLVO_PARTY_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
   };
 
-  static RxCheck volvo_rx_checks_spa[] = {
+  static const RxCheck volvo_rx_checks_spa[] = {
     {.msg = {{VOLVO_GEAR_POSITION, VOLVO_MAIN_BUS, 8, 40U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_LCA_2, VOLVO_MAIN_BUS, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_LCA_4, VOLVO_MAIN_BUS, 8, 29U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
-    {.msg = {{VOLVO_LCA_6, VOLVO_MAIN_BUS, 8, 25U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
-    {.msg = {{VOLVO_LCA_7, VOLVO_MAIN_BUS, 8, 29U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_SAS, VOLVO_PARTY_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_PSCM, VOLVO_PARTY_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_DRIVER_INPUT, VOLVO_PARTY_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
@@ -239,9 +234,6 @@ static safety_config volvo_init(uint16_t param) {
     {.msg = {{VOLVO_LCA_3, VOLVO_MAIN_BUS, 8, 67U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_LCA_5, VOLVO_MAIN_BUS, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_SPEED, VOLVO_MAIN_BUS, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
-    {.msg = {{VOLVO_SPEED_2, VOLVO_MAIN_BUS, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
-    {.msg = {{VOLVO_EGSM, VOLVO_PARTY_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
-    {.msg = {{VOLVO_PSCM_RELATED, VOLVO_PARTY_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
   };
 
   if (spa) {
@@ -256,3 +248,5 @@ const safety_hooks volvo_hooks = {
   .tx = volvo_tx_hook,
   // No custom fwd hook - stock LCA always blocked by .check_relay = true
 };
+
+#endif  // SAFETY_MODES_VOLVO_H
