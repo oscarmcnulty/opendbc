@@ -25,7 +25,11 @@ class CarInterface(CarInterfaceBase):
 
     ret.dashcamOnly = False
 
-    ret.steerActuatorDelay = 0.3
+    # Fallback until lagd learns the delay, which it only does above 50 mph. Measured command-to-
+    # wheel lag is 0.2-0.25 s at 35-70 km/h but 0.45-1.5 s in low-speed turns, where the PSCM's
+    # self-driven rate cap (~30-85 deg/s depending on LCA_RATE_OF_CHANGE) adds lag; 0.45 (0.65 s
+    # with lagd's +0.2) has openpilot ask for turns earlier as a compromise.
+    ret.steerActuatorDelay = 0.45
     ret.steerLimitTimer = 0.1
     ret.steerAtStandstill = True
 

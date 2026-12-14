@@ -21,21 +21,6 @@ def get_safety_CP(CP):
   return CarInterface.get_non_essential_params(CAR.POLESTAR_2 if spa else CAR.VOLVO_XC40_RECHARGE)
 
 
-def override_torque(steering_torque: float, steering_rate: float) -> float:
-  """Driver torque with the part explained by passive resistance removed.
-
-  Hands resting on a wheel the PSCM is turning resist its motion, so DRIVER_INPUT reads torque
-  opposite to the wheel rate (~0.03-0.05 counts per deg/s on logged drives). Steering by the
-  driver reads torque in the direction the wheel moves, or with the wheel held still, and is
-  left unchanged. The compensation is capped so a firm grab always counts as an override.
-  """
-  P = CarControllerParams
-  if steering_torque * steering_rate >= 0:
-    return steering_torque
-  comp = min(P.LCA_AUTH_DAMPING_K * abs(steering_rate), P.LCA_AUTH_DAMPING_MAX_COMP)
-  return float(np.sign(steering_torque)) * max(abs(steering_torque) - comp, 0.)
-
-
 class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
     super().__init__(dbc_names, CP)
@@ -120,9 +105,10 @@ class CarController(CarControllerBase):
 
       # Driver override detection. Override trigger uses an explicit threshold on driver torque
       # rather than CS.steeringPressed, which is a very-sensitive DM-fallback floor (raw>2) —
-      # fires from resting hands alone and is not an override-intent signal. Torque explained by
-      # hands passively resisting the wheel's motion is removed first (override_torque).
-      drv_signed = override_torque(CS.out.steeringTorque, CS.out.steeringRateDeg)
+      # fires from resting hands alone and is not an override-intent signal.
+      # NOTE: CS.out.steeringTorque is positive for driver torque to the right (the reverse of
+      # openpilot's convention, see carstate.py); the envelope below is written for that.
+      drv_signed = CS.out.steeringTorque
       drv_mag = abs(drv_signed)
       # Hysteretic override latch — enter above ENTER for ENTER_FRAMES (or at once above
       # ENTER_IMMEDIATE, a firm grab), hold until drv drops below EXIT. Eliminates ~10 Hz

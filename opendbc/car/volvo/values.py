@@ -64,12 +64,6 @@ class CarControllerParams:
   # or at once above ENTER_IMMEDIATE.
   LCA_AUTH_OVERRIDE_ENTER_FRAMES = 5
   LCA_AUTH_OVERRIDE_ENTER_IMMEDIATE = 9
-  # Passive resistance: hands resting on the wheel read torque opposite to its motion, fitted
-  # at ~0.03 counts per deg/s by least squares on routes 00000074/00000075 (median 8 counts at
-  # 120-300 deg/s). Removed from the override torque up to MAX_COMP, so >= ENTER + MAX_COMP
-  # (9 counts) always counts as an override. See override_torque() in carcontroller.py.
-  LCA_AUTH_DAMPING_K = 0.05        # counts per deg/s
-  LCA_AUTH_DAMPING_MAX_COMP = 4.0  # counts
   # "Light contact" / haptic-acknowledgment region. When |drv| crosses into
   # [LIGHT_THRESH, OVERRIDE_THRESH] from below, briefly collapse the envelope
   # for LIGHT_HOLD_FRAMES (a haptic confirmation of hand-on-wheel detection),
