@@ -25,7 +25,11 @@ class CarControllerParams:
   # is steering. The car's own hands-on flag (PSCM.HANDS_ON_STEERING_WHEEL_A == 195) is
   # set ~81% of the time at |raw| 2-3 and ~95% from 4, while |raw| stays <= 2 for 99% of
   # hands-off engaged driving (route 00000073--218df1c998).
-  STEER_THRESHOLD = 2
+  # steeringPressed threshold (debounced over 5 frames in carstate). The torque sensor reads up to
+  # 5-6 counts hands-off when the PSCM itself snaps the wheel (wheel inertia, ~2.3e-3 count per
+  # deg/s^2): at 2, maneuver steps were aborted 17 times with the car's own flag reading hands
+  # off. Above 5 there were none (route 00000078).
+  STEER_THRESHOLD = 5
 
   # Max absolute error between commanded and actual steering angle during a driver override,
   # as a function of speed. Bounds EPS fight torque: driver torque needed scales
