@@ -16,7 +16,7 @@ LongCtrlState = structs.CarControl.Actuators.LongControlState
 # and only restarts that timer once it has actually let go (ESP_Verz_EPB_aktiv -> 0) and sees a fresh
 # request. So after ZERO_PERIOD ACC frames (50 Hz) of hold, request 0 decel (drops ACC_Freigabe_Verzanf,
 # so the relay withdraws EPB_Freig_Verzoeg_Anf) only until the ABS reports it has released, then
-# re-assert straight away to minimise the brakes-off time. ZERO_MAX_FRAMES caps the withdrawal if the
+# re-assert straight away to minimize the brakes-off time. ZERO_MAX_FRAMES caps the withdrawal if the
 # ABS never lets go. The same re-arm runs if the ABS drops the hold on its own while we request it.
 # ACC_Anhalten / ACC_Betaetigung_EPB stay asserted throughout.
 EPB_TEST_ZERO_PERIOD = int(os.getenv("VW_EPB_TEST_ZERO_PERIOD", "225"))         # 4.5 s
